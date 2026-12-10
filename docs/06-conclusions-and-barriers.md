@@ -22,9 +22,14 @@ entire scene.
 A new 14.00 kernel bug from this black-box position runs into four walls, each of
 which is a scene-wide problem, not a tooling limitation:
 
-1. **Known bugs are patched.** The public Relapse kernel bug (`aio_multi_wait`
-   UAF) is closed in 14.00; the supporting syscall machinery is still present and
-   callable, but the bug's free-side effect no longer occurs.
+1. **Known bugs are *partly* patched.** The public Relapse kernel bug
+   (`aio_multi_wait` UAF) is closed in 14.00. **However**, the `aio_multi_delete`
+   double-free (Lapse / Prolapse family) is **not** patched on 14.00 — it was
+   closed only in 14.20 — and it can be fired live from the sandbox. What blocks it
+   is not the bug but **reclaim** of the double-freed cell. See
+   [`07-aio-double-free-14.00.md`](07-aio-double-free-14.00.md) for the mechanism,
+   the on-device confirmation, and the full map of the reclaim wall. This
+   supersedes the earlier "all `aio` bugs patched" framing.
 2. **Blind fuzzing needs signatures.** The reachable custom dispatchers
    (blockpool, namedobj, …) take pointer/struct arguments whose layout is not
    public; without correct signatures they cannot even be called meaningfully, let
