@@ -70,6 +70,12 @@ parallel public effort is missing. That is the specific increment offered here.
 - Firmware images, keys, and decryption are **not** distributed here and are out of scope.
 - Nothing here enables piracy. A kernel exploit is not achieved; even if it were, game execution additionally requires a separate hypervisor bypass that is out of scope.
 
+## Contributing
+
+Corrections, confirmations/refutations on other firmware, and pointers to
+complementary public work are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+No exploit code, offsets, or firmware/keys, please; link your own repo instead.
+
 ## License
 
-[MIT](LICENSE) © 2026 Aleksei Popov. Contributions and corrections welcome via issues/PRs.
+[MIT](LICENSE) © 2026 Aleksei Popov.
