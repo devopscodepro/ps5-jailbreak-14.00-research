@@ -27,11 +27,12 @@ which is a scene-wide problem, not a tooling limitation:
    (Lapse / Prolapse family) is a **different** bug, and its per-request
    generation check is not added until 14.20 — so the bug *class* is not fully
    closed on 14.00. **However**, the straightforward two-thread, same-id race we
-   tried does **not** materialize a double-free — though not for the reason the
-   first retraction gave. The lock on that path is a **shared (read) lock**, so it
-   does *not* serialize the deleters and the bug class stays reachable in
-   principle; what bounds our model to one free is that it never suspends a worker
-   **inside** the vulnerable window. See
+   tried does **not** materialize a double-free — though not for the reason an
+   intermediate retraction gave. The lock on that path is an **exclusive** mutex,
+   so it *does* serialize the deleters while held; but it is briefly **dropped**
+   around an inner step, and that drop — not a shared lock — is where the bug
+   class stays reachable in principle. What bounds our model to one free is that
+   it never suspends a worker **inside** that drop. See
    [`07-aio-double-free-14.00.md`](07-aio-double-free-14.00.md) — which **retracts**
    the earlier "double-free is live and blocked only at reclaim" claim (and
    corrects the lock-serialization explanation) — for the false-positive success

@@ -12,14 +12,19 @@
 > now records *why*, so other researchers do not spend cycles on the same
 > artifact.
 >
-> **Note (correction of a correction).** The first version of this retraction
-> explained the single-free outcome by claiming the delete path holds an
-> *exclusive* per-object lock that serializes same-id deleters. That sub-claim was
-> itself wrong: the lock is a **shared (read) lock** and does **not** serialize
-> them, so the bug class is genuinely reachable in principle. The retraction's
-> *practical* conclusion still stands — our model yields a single free — but for a
-> different reason, given correctly in §7.3: our model never parks a worker
-> **inside** the vulnerable window. §7.3–§7.6 below are the corrected text.
+> **Note (the mechanism, stated correctly).** This chapter's explanation of the
+> single-free outcome went back and forth once; this is the version grounded in a
+> static read of the delete path, and it reconciles the flip-flop. The lock on the
+> delete path **is** an *exclusive* mutex — one holder at a time — so same-id
+> deleters **do** serialize while it is held. (An intermediate version of this
+> note claimed it was a *shared (read)* lock that never serializes; that was
+> wrong.) The subtlety the first version missed is that the path does **not** hold
+> that mutex continuously: it **drops and reacquires** it around an inner step it
+> cannot perform while holding it, and those brief drops are the genuine window.
+> So the exclusive mutex does not forbid the bug class outright — it only
+> serializes deleters outside the drops. The *practical* conclusion is unchanged —
+> our two-worker model yields a single free — because that model never lands a
+> worker **inside** one of those drops. §7.3–§7.6 below are the corrected text.
 
 This write-up remains **documentation-only**: no exploit code, no payloads, no
 offset tables, no addresses. It describes a mechanism and a set of on-device
@@ -71,12 +76,16 @@ The `errs == 0` ambiguity would still leave open the possibility that a second
 free *sometimes* happens. The reason it does not, for our two-worker model, is
 **not** the lock — contrary to the first version of this chapter.
 
-**What the lock is not.** The lock taken on the delete path is a **shared (read)
-lock**, not an exclusive one. A shared lock does **not** serialize concurrent
-deleters against each other, so the locking discipline alone does **not** forbid
-a second free. The bug class is genuinely reachable in principle — consistent
-with the fact that the Lapse family *does* trigger it on earlier firmware. Any
-explanation that leans on "the lock serializes same-id deletes" is wrong.
+**What the lock is, and where it lifts.** The lock taken on the delete path is an
+**exclusive** mutex — one holder at a time — so the locking discipline **does**
+serialize concurrent same-id deleters for as long as it is held. It is **not**
+held continuously, though: the path **drops and reacquires** it around an inner
+step it cannot perform while holding it. Those brief drops are the only moments
+the serialization lifts, and they are exactly where the bug class stays reachable
+in principle — consistent with the Lapse family triggering it on earlier
+firmware. Two explanations are both wrong: one that leans on a *shared* lock (the
+mutex is exclusive), and one that claims the exclusive mutex forbids the bug
+outright (it is dropped mid-path).
 
 **What actually bounds our model to one free** is the **absence of a worker
 suspended inside the vulnerable window** at the moment the other acts. We checked
@@ -137,10 +146,11 @@ spray plus the single-core return code, without needing an independent info-leak
 - The **bug class is real.** `aio_multi_delete` has no per-request generation
   check on 14.00 (that check is what 14.20 adds). Nothing here walks that back.
 - What is false is that the **two-worker, same-id, broadcast-poll** model
-  materializes it. It does not — but **not** because the lock serializes the
-  deletes (it is a shared lock and would not, on its own, prevent a second free).
-  It does not because our model never lands a worker **suspended inside** the
-  vulnerable window, confirmed on two cores and on one core alike.
+  materializes it. The lock is an **exclusive** mutex and serializes deleters
+  while held — but it is **dropped** around an inner step, so it does not, on its
+  own, forbid the bug class. Our model yields one free because it never lands a
+  worker **suspended inside** that inner drop, confirmed on two cores and on one
+  core alike.
 - The genuine TOCTOU window the Lapse family relies on is **narrower and
   internal**: the lock *is* dropped and reacquired around an inner processing step
   partway through the path, not around the socket close this model targeted.
@@ -156,11 +166,13 @@ spray plus the single-core return code, without needing an independent info-leak
   reclaim" conclusion is **retracted**. It was an artifact of a success code
   (`errs == 0`) that the already-finalized path returns for a deleter that did
   nothing.
-- The two-worker same-id broadcast model **does not** produce a double-free — not
-  because of the lock (it is a shared lock and does not serialize the deleters),
-  but because the model never suspends a worker **inside** the vulnerable window.
-  Tested two ways: two cores (both report the false-positive `0`) and one core
-  (the loser returns "no such request"); both yield a single free.
+- The two-worker same-id broadcast model **does not** produce a double-free. The
+  delete-path lock is an **exclusive** mutex, so it serializes deleters while
+  held; it is briefly **dropped** around an inner step, and that drop — not a
+  shared lock — is the only place the bug class lives. The model never suspends a
+  worker **inside** that drop, so it serializes end to end. Tested two ways: two
+  cores (both report the false-positive `0`) and one core (the loser returns "no
+  such request"); both yield a single free.
 - On-device, a fully-executing reclaim spray (both workers, zero errors) aliased
   **nothing** — the signature of there being no freed cell, as predicted.
 - The bug class itself is not patched until 14.20, but reaching it needs a

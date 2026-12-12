@@ -1,6 +1,6 @@
 # PS5 Firmware 14.00 — Jailbreak Research Notes
 
-**Status: userland code execution + kernel KASLR leak achieved on 14.00; no kernel read/write yet. The `aio_multi_delete` double-free bug class is not fully closed until 14.20, but the simple two-thread same-id race does *not* materialize a double-free — not because a lock serializes the deletes (it is a shared/read lock and does not), but because the model never suspends a worker inside the vulnerable window (confirmed on two cores and on one core). An earlier "double-free is live, blocked only at reclaim" claim is retracted; see [`docs/07`](docs/07-aio-double-free-14.00.md).**
+**Status: userland code execution + kernel KASLR leak achieved on 14.00; no kernel read/write yet. The `aio_multi_delete` double-free bug class is not fully closed until 14.20, but the simple two-thread same-id race does *not* materialize a double-free. The delete-path lock is an exclusive mutex, so it serializes the deleters while held; it is briefly dropped around an inner step, and that drop — not a shared lock — is the only place the bug class lives. Our model never suspends a worker inside that drop (confirmed on two cores and on one core). An earlier "double-free is live, blocked only at reclaim" claim is retracted; see [`docs/07`](docs/07-aio-double-free-14.00.md).**
 
 This repository is a **documentation-only** write-up of independent research into
 PlayStation 5 firmware **14.00**, carried out on the author's own console over
@@ -46,7 +46,7 @@ parallel public effort is missing. That is the specific increment offered here.
 
 | Item | State |
 |---|---|
-| Kernel memory-corruption bug yielding kernel R/W | ⚠️ bug *class* present — `aio_multi_delete` generation check not added until 14.20 — but the simple two-thread same-id race does **not** materialize a double-free. The lock there is shared/read and does not serialize the deletes; the model simply never suspends a worker inside the vulnerable window (confirmed on two cores and on one core, where the loser returns "no such request"). Earlier "live, blocked at reclaim" claim **retracted**; real window needs a suspend in an inner lock-drop step. See [`docs/07`](docs/07-aio-double-free-14.00.md). |
+| Kernel memory-corruption bug yielding kernel R/W | ⚠️ bug *class* present — `aio_multi_delete` generation check not added until 14.20 — but the simple two-thread same-id race does **not** materialize a double-free. The lock there is an exclusive mutex and serializes the deletes while held; it is briefly dropped around an inner step, and that drop (not a shared lock) is the real window. The model simply never suspends a worker inside it (confirmed on two cores and on one core, where the loser returns "no such request"). Earlier "live, blocked at reclaim" claim **retracted**. See [`docs/07`](docs/07-aio-double-free-14.00.md). |
 | Reading native code (libkernel / WebKit `.text`) at runtime | ❌ blocked by **XOM** (execute-only) |
 | Decrypted 14.00 kernel binary for static analysis | ❌ none public (encryption + console cannot extract its own key) |
 
@@ -60,7 +60,7 @@ parallel public effort is missing. That is the specific increment offered here.
 - [`docs/04-syscall-surface-map.md`](docs/04-syscall-surface-map.md) — worker-isolated probing and the custom-syscall reachability map.
 - [`docs/05-xom-barrier.md`](docs/05-xom-barrier.md) — the execute-only-memory barrier, measured two ways.
 - [`docs/06-conclusions-and-barriers.md`](docs/06-conclusions-and-barriers.md) — the four structural barriers and what a 14.00 kernel exploit still needs.
-- [`docs/07-aio-double-free-14.00.md`](docs/07-aio-double-free-14.00.md) — **correction/retraction**: why the two-thread same-id `aio_multi_delete` race does *not* materialize a double-free on 14.00 (false-positive success signal; the lock is shared/read and does not serialize — the model never suspends a worker inside the window; two on-device confirmations), and where the real window actually sits.
+- [`docs/07-aio-double-free-14.00.md`](docs/07-aio-double-free-14.00.md) — **correction/retraction**: why the two-thread same-id `aio_multi_delete` race does *not* materialize a double-free on 14.00 (false-positive success signal; the lock is an exclusive mutex that serializes the deletes while held, but is briefly dropped around an inner step — the model never suspends a worker inside that drop; two on-device confirmations), and where the real window actually sits.
 
 ---
 
