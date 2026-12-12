@@ -1,6 +1,6 @@
 # PS5 Firmware 14.00 — Jailbreak Research Notes
 
-**Status: userland code execution + kernel KASLR leak achieved on 14.00; no kernel read/write yet. A kernel bug *is* present — the `aio_multi_delete` double-free is live on 14.00 (patched only in 14.20) and fires from the sandbox — but it is blocked at *reclaim* of the freed cell (see [`docs/07`](docs/07-aio-double-free-14.00.md)).**
+**Status: userland code execution + kernel KASLR leak achieved on 14.00; no kernel read/write yet. The `aio_multi_delete` double-free bug class is not fully closed until 14.20, but the simple two-thread same-id race does *not* materialize a double-free — the delete path serializes same-id deletes under a per-object lock. An earlier "double-free is live, blocked only at reclaim" claim is retracted; see [`docs/07`](docs/07-aio-double-free-14.00.md).**
 
 This repository is a **documentation-only** write-up of independent research into
 PlayStation 5 firmware **14.00**, carried out on the author's own console over
@@ -46,7 +46,7 @@ parallel public effort is missing. That is the specific increment offered here.
 
 | Item | State |
 |---|---|
-| Kernel memory-corruption bug yielding kernel R/W | ⚠️ bug **present** — `aio_multi_delete` double-free is **live on 14.00** (patched 14.20) and fires from the sandbox; blocked at **reclaim** of the freed cell, not at the bug. See [`docs/07`](docs/07-aio-double-free-14.00.md). |
+| Kernel memory-corruption bug yielding kernel R/W | ⚠️ bug *class* present — `aio_multi_delete` generation check not added until 14.20 — but the simple two-thread same-id race does **not** materialize a double-free (per-object lock serializes same-id deletes to a single free). Earlier "live, blocked at reclaim" claim **retracted**; real window needs a suspend in an inner lock-drop step. See [`docs/07`](docs/07-aio-double-free-14.00.md). |
 | Reading native code (libkernel / WebKit `.text`) at runtime | ❌ blocked by **XOM** (execute-only) |
 | Decrypted 14.00 kernel binary for static analysis | ❌ none public (encryption + console cannot extract its own key) |
 
@@ -60,7 +60,7 @@ parallel public effort is missing. That is the specific increment offered here.
 - [`docs/04-syscall-surface-map.md`](docs/04-syscall-surface-map.md) — worker-isolated probing and the custom-syscall reachability map.
 - [`docs/05-xom-barrier.md`](docs/05-xom-barrier.md) — the execute-only-memory barrier, measured two ways.
 - [`docs/06-conclusions-and-barriers.md`](docs/06-conclusions-and-barriers.md) — the four structural barriers and what a 14.00 kernel exploit still needs.
-- [`docs/07-aio-double-free-14.00.md`](docs/07-aio-double-free-14.00.md) — the `aio_multi_delete` double-free is **live on 14.00** (not patched until 14.20): mechanism, on-device confirmation, and the reclaim wall that stops it.
+- [`docs/07-aio-double-free-14.00.md`](docs/07-aio-double-free-14.00.md) — **correction/retraction**: why the two-thread same-id `aio_multi_delete` race does *not* materialize a double-free on 14.00 (false-positive success signal, per-object lock serialization, on-device confirmation), and where the real window actually sits.
 
 ---
 
