@@ -27,14 +27,17 @@ which is a scene-wide problem, not a tooling limitation:
    (Lapse / Prolapse family) is a **different** bug, and its per-request
    generation check is not added until 14.20 — so the bug *class* is not fully
    closed on 14.00. **However**, the straightforward two-thread, same-id race we
-   tried does **not** materialize a double-free: the delete path holds the aio
-   object's per-object lock continuously across lookup → free → slot clear, so
-   concurrent same-id deletes serialize to a single free. See
+   tried does **not** materialize a double-free — though not for the reason the
+   first retraction gave. The lock on that path is a **shared (read) lock**, so it
+   does *not* serialize the deleters and the bug class stays reachable in
+   principle; what bounds our model to one free is that it never suspends a worker
+   **inside** the vulnerable window. See
    [`07-aio-double-free-14.00.md`](07-aio-double-free-14.00.md) — which **retracts**
-   the earlier "double-free is live and blocked only at reclaim" claim — for the
-   false-positive success signal, the lock discipline, and the on-device
-   confirmation. Reaching the real window needs a suspend landed in an *inner*
-   lock-drop step, not the socket close that model targeted.
+   the earlier "double-free is live and blocked only at reclaim" claim (and
+   corrects the lock-serialization explanation) — for the false-positive success
+   signal and the two on-device confirmations (two cores, and one core where the
+   loser returns "no such request"). Reaching the real window needs a suspend
+   landed in an *inner* lock-drop step, not the socket close that model targeted.
 2. **Blind fuzzing needs signatures.** The reachable custom dispatchers
    (blockpool, namedobj, …) take pointer/struct arguments whose layout is not
    public; without correct signatures they cannot even be called meaningfully, let
