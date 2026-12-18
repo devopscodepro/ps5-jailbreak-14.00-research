@@ -12,19 +12,29 @@
 > now records *why*, so other researchers do not spend cycles on the same
 > artifact.
 >
-> **Note (the mechanism, stated correctly).** This chapter's explanation of the
-> single-free outcome went back and forth once; this is the version grounded in a
-> static read of the delete path, and it reconciles the flip-flop. The lock on the
-> delete path **is** an *exclusive* mutex — one holder at a time — so same-id
-> deleters **do** serialize while it is held. (An intermediate version of this
-> note claimed it was a *shared (read)* lock that never serializes; that was
-> wrong.) The subtlety the first version missed is that the path does **not** hold
-> that mutex continuously: it **drops and reacquires** it around an inner step it
-> cannot perform while holding it, and those brief drops are the genuine window.
-> So the exclusive mutex does not forbid the bug class outright — it only
-> serializes deleters outside the drops. The *practical* conclusion is unchanged —
-> our two-worker model yields a single free — because that model never lands a
-> worker **inside** one of those drops. §7.3–§7.6 below are the corrected text.
+> **Note on the mechanism — third and, we believe, final version (2026-12-18).**
+> This chapter's explanation of *why* only one free happens has changed twice, and
+> both earlier versions were half right. A static reading of the delete path in a
+> 13.60 kernel image settles it. The path has **two phases per id**:
+>
+> 1. **Validation**, under a **shared (read)** lock on the id-table entry: bounds
+>    and request-state checks. The lock is then released.
+> 2. **Free**, after the entry is **looked up again** and locked **exclusively**.
+>
+> So "exclusive mutex, briefly dropped" and "shared lock" each described one of
+> the two phases. Two same-id deleters can pass validation together; in the free
+> phase the second one's lookup finds nothing and it does nothing, leaving its
+> per-id result at the default 0.
+>
+> The earlier text also said the bug class "lives in the drop" and needs only a
+> thread parked there. That overstated it: a thread resuming after the gap
+> **re-resolves the id**, so the gap by itself yields no second free. Sections
+> marked *(superseded)* below are kept for the record and should be read with this
+> note. The practical conclusion is unchanged: this model produces one free.
+>
+> Scope of the evidence: the two-phase structure is read from **13.60**. On 14.00
+> we have only behavior, and it matches (both racers report 0 on two cores; the
+> loser reports "no such request" on one core).
 
 This write-up remains **documentation-only**: no exploit code, no payloads, no
 offset tables, no addresses. It describes a mechanism and a set of on-device
@@ -70,7 +80,7 @@ This is the single measurement error the whole retracted conclusion rested on.
 
 ---
 
-## 7.3 Why a second free does not happen **in this model**
+## 7.3 Why a second free does not happen **in this model** *(lock description superseded — see the note at the top)*
 
 The `errs == 0` ambiguity would still leave open the possibility that a second
 free *sometimes* happens. The reason it does not, for our two-worker model, is
@@ -141,10 +151,13 @@ spray plus the single-core return code, without needing an independent info-leak
 
 ---
 
-## 7.5 What is still true, and what the real window is
+## 7.5 What is still true, and what the real window is *(partly superseded)*
 
-- The **bug class is real.** `aio_multi_delete` has no per-request generation
-  check on 14.00 (that check is what 14.20 adds). Nothing here walks that back.
+- **The 14.20 claim is unverified by us.** Earlier versions said flatly that
+  `aio_multi_delete` "has no per-request generation check on 14.00 (that check is
+  what 14.20 adds)". That came from public reports, not from a 14.20 or 14.00
+  image we have read. Treat it as *claimed*, not *demonstrated*. Whether the bug
+  class is open on 14.00 is therefore an open question, not an established fact.
 - What is false is that the **two-worker, same-id, broadcast-poll** model
   materializes it. The lock is an **exclusive** mutex and serializes deleters
   while held — but it is **dropped** around an inner step, so it does not, on its
@@ -175,8 +188,14 @@ spray plus the single-core return code, without needing an independent info-leak
   such request"); both yield a single free.
 - On-device, a fully-executing reclaim spray (both workers, zero errors) aliased
   **nothing** — the signature of there being no freed cell, as predicted.
-- The bug class itself is not patched until 14.20, but reaching it needs a
-  suspend landed in the **inner** lock-drop window, not the socket-close point —
-  which is where the real, still-open problem sits. Publishing the precise shape
-  of this *corrected* wall is the contribution: it saves others from chasing the
-  same false positive.
+- Correction to the two bullets above: per the note at the top, validation runs
+  under a shared lock and the free under an exclusive one after a fresh lookup. A
+  thread that resumes after the gap re-resolves the id and finds nothing, so a
+  suspend in the gap is **not sufficient** on its own.
+- "Not patched until 14.20" is a public report we have not verified.
+- A practical note for anyone reproducing this: the **syscall return value** only
+  reflects whether the results were copied out. The per-id outcome is in `errs[]`.
+  "The second delete returned 0" says nothing until `errs[]` is read, and even a 0
+  there is ambiguous (§7.2).
+- Publishing the precise shape of this *corrected* wall is the contribution: it
+  saves others from chasing the same false positive.

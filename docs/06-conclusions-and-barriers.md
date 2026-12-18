@@ -22,23 +22,15 @@ entire scene.
 A new 14.00 kernel bug from this black-box position runs into four walls, each of
 which is a scene-wide problem, not a tooling limitation:
 
-1. **Known bugs are *partly* patched.** The public Relapse kernel bug
+1. **Known bugs: one closed, one not reproduced.** The public Relapse kernel bug
    (`aio_multi_wait` UAF) is closed in 14.00. The `aio_multi_delete` double-free
-   (Lapse / Prolapse family) is a **different** bug, and its per-request
-   generation check is not added until 14.20 — so the bug *class* is not fully
-   closed on 14.00. **However**, the straightforward two-thread, same-id race we
-   tried does **not** materialize a double-free — though not for the reason an
-   intermediate retraction gave. The lock on that path is an **exclusive** mutex,
-   so it *does* serialize the deleters while held; but it is briefly **dropped**
-   around an inner step, and that drop — not a shared lock — is where the bug
-   class stays reachable in principle. What bounds our model to one free is that
-   it never suspends a worker **inside** that drop. See
-   [`07-aio-double-free-14.00.md`](07-aio-double-free-14.00.md) — which **retracts**
-   the earlier "double-free is live and blocked only at reclaim" claim (and
-   corrects the lock-serialization explanation) — for the false-positive success
-   signal and the two on-device confirmations (two cores, and one core where the
-   loser returns "no such request"). Reaching the real window needs a suspend
-   landed in an *inner* lock-drop step, not the socket close that model targeted.
+   (Lapse / Prolapse family) is a **different** bug. The straightforward
+   two-thread, same-id race we tried does **not** materialize it: validation runs
+   under a shared lock, the free runs under an exclusive lock after a fresh
+   lookup, and the loser finds nothing. See
+   [`07-aio-double-free-14.00.md`](07-aio-double-free-14.00.md), which **retracts**
+   the earlier "double-free is live and blocked only at reclaim" claim. Public
+   reports say the class is only closed in 14.20; we have not verified that.
 2. **Blind fuzzing needs signatures.** The reachable custom dispatchers
    (blockpool, namedobj, …) take pointer/struct arguments whose layout is not
    public; without correct signatures they cannot even be called meaningfully, let
@@ -56,16 +48,21 @@ Concretely, to turn the half-chain here into a full kernel exploit:
 
 - **A memory-corruption bug** reachable from the sandbox (kernel UAF /
   overflow / type confusion), *and*
-- **14.00 kernel offsets** to weaponize it (return-site offset to pair with the
-  KASLR leak here, plus the structure offsets a given bug needs).
+- **14.00 kernel offsets** to weaponize it. The slide itself no longer needs a
+  return-site offset: the leak discloses the address of `__stack_chk_guard`
+  (`03`, §3.5). What is still missing is function, gadget and structure offsets
+  for 14.00.
 
 Both are gated on obtaining a **decrypted 14.00 kernel** for static analysis — or
 on someone publishing a 14.00 kernel bug with its offsets.
 
 ## 6.4 Tractable paths forward (for anyone picking this up)
 
-- **Static analysis on the public 13.60 kernel dump.** A public 13.60 kernel dump
-  exists. Kernel structure changes little between 13.60 and 14.00, so a bug found
+- **Static analysis on the public 13.60 kernel dump.** *(Update 2026-12-18: this
+  is the route now in use here; the corrections in `03` and `07` come from it.
+  The position is therefore no longer purely black-box, but everything read from
+  13.60 is an inference about 14.00 until confirmed on-device.)* A public 13.60
+  kernel dump exists. Kernel structure changes little between 13.60 and 14.00, so a bug found
   statically on 13.60 can be checked against this live 14.00 chain (which already
   has userland R/W + a KASLR leak) and re-anchored. This is a route to white-box
   analysis **without** a second console.

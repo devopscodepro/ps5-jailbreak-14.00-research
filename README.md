@@ -1,6 +1,10 @@
 # PS5 Firmware 14.00 — Jailbreak Research Notes
 
-**Status: userland code execution + kernel KASLR leak achieved on 14.00; no kernel read/write yet. The `aio_multi_delete` double-free bug class is not fully closed until 14.20, but the simple two-thread same-id race does *not* materialize a double-free. The delete-path lock is an exclusive mutex, so it serializes the deleters while held; it is briefly dropped around an inner step, and that drop — not a shared lock — is the only place the bug class lives. Our model never suspends a worker inside that drop (confirmed on two cores and on one core). An earlier "double-free is live, blocked only at reclaim" claim is retracted; see [`docs/07`](docs/07-aio-double-free-14.00.md).**
+**Status (updated 2026-12-18): userland code execution + kernel KASLR leak achieved on 14.00; no kernel read/write.**
+
+- The KASLR leak is now **independently reproduced** on 14.00 (five cold boots, raw bytes) and on 14.10 by another bench, and it turns out to disclose more than first described: the slice contains the address of `__stack_chk_guard`, which is a one-value anchor for the kernel slide. See [`docs/03`](docs/03-kernel-kaslr-leak.md).
+- The two-thread same-id `aio_multi_delete` race does **not** produce a double-free. An earlier "double-free is live, blocked only at reclaim" claim is retracted, and the explanation of the lock has been corrected once more: validation runs under a shared lock, the free under an exclusive lock after a fresh lookup. See [`docs/07`](docs/07-aio-double-free-14.00.md).
+- Public state of the scene on this date: the public ceiling is still **13.60**. Private 14.00–14.42 claims exist with an announced release date, but no code, offsets or independent verification.
 
 This repository is a **documentation-only** write-up of independent research into
 PlayStation 5 firmware **14.00**, carried out on the author's own console over
@@ -39,16 +43,16 @@ parallel public effort is missing. That is the specific increment offered here.
 | Browser arbitrary read/write (heap) | ✅ reliable |
 | ASLR defeat — module base computed from a leak | ✅ |
 | End-to-end native code execution (ROP, native syscalls) on an independent chain | ✅ repeatable |
-| Kernel KASLR info-leak (leaks a kernel `.text` pointer) | ✅ characterized, offset-free |
+| Kernel KASLR info-leak (kernel stack slice: return addresses and the address of `__stack_chk_guard`) | ✅ characterized, offset-free, independently reproduced on 14.00 and 14.10 |
 | Full reachability map of PS5-custom syscalls from the WebContent sandbox | ✅ |
 
 ## What is NOT achieved / what blocks it
 
 | Item | State |
 |---|---|
-| Kernel memory-corruption bug yielding kernel R/W | ⚠️ bug *class* present — `aio_multi_delete` generation check not added until 14.20 — but the simple two-thread same-id race does **not** materialize a double-free. The lock there is an exclusive mutex and serializes the deletes while held; it is briefly dropped around an inner step, and that drop (not a shared lock) is the real window. The model simply never suspends a worker inside it (confirmed on two cores and on one core, where the loser returns "no such request"). Earlier "live, blocked at reclaim" claim **retracted**. See [`docs/07`](docs/07-aio-double-free-14.00.md). |
+| Kernel memory-corruption bug yielding kernel R/W | ❌ not found. The two-thread same-id `aio_multi_delete` race yields a single free (validation under a shared lock, free under an exclusive lock after a fresh lookup; the loser finds nothing). Earlier "live, blocked at reclaim" claim **retracted**. Whether the bug class is still open on 14.00 is unverified — the "closed in 14.20" statement is a public report, not something we have read from an image. See [`docs/07`](docs/07-aio-double-free-14.00.md). |
 | Reading native code (libkernel / WebKit `.text`) at runtime | ❌ blocked by **XOM** (execute-only) |
-| Decrypted 14.00 kernel binary for static analysis | ❌ none public (encryption + console cannot extract its own key) |
+| Decrypted 14.00 kernel binary for static analysis | ❌ none public (encryption + console cannot extract its own key). Static work here uses the public 13.60 live-RAM reconstruction; 14.00 function offsets remain unknown |
 
 ---
 
@@ -56,11 +60,11 @@ parallel public effort is missing. That is the specific increment offered here.
 
 - [`docs/01-overview-and-position.md`](docs/01-overview-and-position.md) — scope, threat model, position vs. the public scene.
 - [`docs/02-userland-rw-and-code-exec.md`](docs/02-userland-rw-and-code-exec.md) — the userland stage: arbitrary R/W, ASLR defeat, native code execution.
-- [`docs/03-kernel-kaslr-leak.md`](docs/03-kernel-kaslr-leak.md) — the kernel KASLR info-leak and what it proves.
+- [`docs/03-kernel-kaslr-leak.md`](docs/03-kernel-kaslr-leak.md) — the kernel KASLR info-leak, what the leaked stack slice contains, the `__stack_chk_guard` anchor, and independent confirmation.
 - [`docs/04-syscall-surface-map.md`](docs/04-syscall-surface-map.md) — worker-isolated probing and the custom-syscall reachability map.
 - [`docs/05-xom-barrier.md`](docs/05-xom-barrier.md) — the execute-only-memory barrier, measured two ways.
 - [`docs/06-conclusions-and-barriers.md`](docs/06-conclusions-and-barriers.md) — the four structural barriers and what a 14.00 kernel exploit still needs.
-- [`docs/07-aio-double-free-14.00.md`](docs/07-aio-double-free-14.00.md) — **correction/retraction**: why the two-thread same-id `aio_multi_delete` race does *not* materialize a double-free on 14.00 (false-positive success signal; the lock is an exclusive mutex that serializes the deletes while held, but is briefly dropped around an inner step — the model never suspends a worker inside that drop; two on-device confirmations), and where the real window actually sits.
+- [`docs/07-aio-double-free-14.00.md`](docs/07-aio-double-free-14.00.md) — **correction/retraction**: why the two-thread same-id `aio_multi_delete` race does *not* materialize a double-free on 14.00 (false-positive success signal; two-phase delete path; two on-device confirmations).
 
 ---
 
